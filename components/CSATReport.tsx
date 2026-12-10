@@ -93,6 +93,25 @@ export const isDissatisfiedIssue = (issue: { customer_satisfaction?: string; fee
   return r !== null && r <= 2;
 };
 
+const extractLocalDateKey = (dateStr?: string | null): string | null => {
+  if (!dateStr) return null;
+  const trimmed = dateStr.trim();
+  if (!trimmed) return null;
+  const dateOnlyMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})$/);
+  if (dateOnlyMatch) return dateOnlyMatch[1];
+  const d = new Date(trimmed);
+  if (isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getCurrentYearMonth = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
 const SATISFACTION_COLORS: Record<string, string> = {
   Satisfied: '#10B981',    // Emerald
   Neutral: '#F59E0B',      // Amber
@@ -185,99 +204,119 @@ export const CSATReport: React.FC = () => {
     return map;
   }, [issues]);
 
-  // Filter issues based on criteria
-  const filteredIssues = useMemo(() => {
-    return issues.filter(issue => {
-      // Search
-      if (search) {
-        const q = search.toLowerCase();
-        const client = (issue.client_name || '').toLowerCase();
-        const details = (issue.issue_details || '').toLowerCase();
-        const assigned = (issue.assigned_person || '').toLowerCase();
-        const ticketId = (issue.clickup_ticket_id || '').toLowerCase();
-        const status = (issue.status || '').toLowerCase();
-        if (!client.includes(q) && !details.includes(q) && !assigned.includes(q) && !ticketId.includes(q) && !status.includes(q)) {
-          return false;
-        }
-      }
+  // Combined handler options from settings and existing issues
+  const handlerOptions = useMemo(() => {
+    const names = new Set<string>();
+    assignedOptions.forEach(p => {
+      const name = (p.name || '').trim();
+      if (name) names.add(name);
+    });
+    issues.forEach(i => {
+      const name = (i.assigned_person || '').trim();
+      if (name) names.add(name);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [assignedOptions, issues]);
 
-      // Date logic: prioritize feedback_date if available for CSAT, fallback to issue_date/created_at
-      const relevantDateStr = issue.feedback_date || issue.issue_date || issue.created_at;
-      const relevantDate = relevantDateStr ? new Date(relevantDateStr) : null;
-
-      // Month filter
-      if (!allMonths && selectedMonth && relevantDate && !isNaN(relevantDate.getTime())) {
-        const [year, month] = selectedMonth.split('-').map(Number);
-        if (relevantDate.getFullYear() !== year || (relevantDate.getMonth() + 1) !== month) {
-          return false;
-        }
-      }
-
-      // Date range filter
-      if (fromDate && relevantDate) {
-        const fromTime = new Date(fromDate).getTime();
-        if (relevantDate.getTime() < fromTime) return false;
-      }
-      if (toDate && relevantDate) {
-        const toTime = new Date(toDate).getTime() + 86400000;
-        if (relevantDate.getTime() > toTime) return false;
-      }
-
-      // Status / Solution filter (Closed vs Open, etc.)
-      if (statusFilter) {
-        const isClosed = isSolvedOrClosed(issue.status);
-        if (statusFilter === 'closed' && !isClosed) return false;
-        if (statusFilter === 'open' && (issue.status?.toLowerCase() !== 'open')) return false;
-        if (statusFilter === 'in_progress' && (issue.status?.toLowerCase() !== 'in progress')) return false;
-        if (statusFilter === 'pending' && (issue.status?.toLowerCase() !== 'pending')) return false;
-        if (statusFilter === 'unsolved' && isClosed) return false;
-      }
-
-      // Assigned person
-      if (assignedFilter && issue.assigned_person !== assignedFilter) {
+  // Shared non-month filter predicate so KPIs, Rating Tickets Log, and Trends stay in sync
+  const matchesCoreFilters = (issue: Issue): boolean => {
+    // Search
+    if (search) {
+      const q = search.toLowerCase();
+      const client = (issue.client_name || '').toLowerCase();
+      const details = (issue.issue_details || '').toLowerCase();
+      const assigned = (issue.assigned_person || '').toLowerCase();
+      const ticketId = (issue.clickup_ticket_id || '').toLowerCase();
+      const status = (issue.status || '').toLowerCase();
+      const calledBy = (issue.called_by || '').toLowerCase();
+      if (!client.includes(q) && !details.includes(q) && !assigned.includes(q) && !ticketId.includes(q) && !status.includes(q) && !calledBy.includes(q)) {
         return false;
       }
+    }
 
-      // Customer satisfaction
-      if (satisfactionFilter) {
-        if (satisfactionFilter === 'none') {
-          if ((issue.customer_satisfaction && issue.customer_satisfaction.trim() !== '') || issue.feedback_rating) return false;
-        } else if (satisfactionFilter === 'Satisfied') {
-          if (!isSatisfiedIssue(issue)) return false;
-        } else if (satisfactionFilter === 'Neutral') {
-          if (!isNeutralIssue(issue)) return false;
-        } else if (satisfactionFilter === 'Dissatisfied') {
-          if (!isDissatisfiedIssue(issue)) return false;
-        } else if (satisfactionFilter === 'Excellent') {
-          if (issue.customer_satisfaction !== 'Excellent' && issue.feedback_rating !== 5) return false;
-        } else if (satisfactionFilter === 'Good') {
-          if (issue.customer_satisfaction !== 'Good' && issue.feedback_rating !== 4) return false;
-        } else if (satisfactionFilter === 'Average') {
-          if (issue.customer_satisfaction !== 'Average' && issue.feedback_rating !== 3) return false;
-        } else if (satisfactionFilter === 'Poor') {
-          if (issue.customer_satisfaction !== 'Poor' && issue.feedback_rating !== 2) return false;
-        } else if (satisfactionFilter === 'Very Poor') {
-          if (issue.customer_satisfaction !== 'Very Poor' && issue.feedback_rating !== 1) return false;
-        } else if (issue.customer_satisfaction !== satisfactionFilter) {
+    // Status / Solution filter (Closed vs Open, etc.)
+    if (statusFilter) {
+      const isClosed = isSolvedOrClosed(issue.status);
+      if (statusFilter === 'closed' && !isClosed) return false;
+      if (statusFilter === 'open' && (issue.status?.toLowerCase() !== 'open')) return false;
+      if (statusFilter === 'in_progress' && (issue.status?.toLowerCase() !== 'in progress')) return false;
+      if (statusFilter === 'pending' && (issue.status?.toLowerCase() !== 'pending')) return false;
+      if (statusFilter === 'unsolved' && isClosed) return false;
+    }
+
+    // Assigned person (Handler)
+    if (assignedFilter) {
+      const issueAssigned = (issue.assigned_person || '').trim().toLowerCase();
+      if (issueAssigned !== assignedFilter.trim().toLowerCase()) {
+        return false;
+      }
+    }
+
+    // Customer satisfaction (consistent with getIssueRating across KPIs & Rating Tickets Log)
+    if (satisfactionFilter) {
+      const rating = getIssueRating(issue);
+      if (satisfactionFilter === 'none') {
+        if (rating !== null) return false;
+      } else if (satisfactionFilter === 'Satisfied') {
+        if (!isSatisfiedIssue(issue)) return false;
+      } else if (satisfactionFilter === 'Neutral') {
+        if (!isNeutralIssue(issue)) return false;
+      } else if (satisfactionFilter === 'Dissatisfied') {
+        if (!isDissatisfiedIssue(issue)) return false;
+      } else if (satisfactionFilter === 'Excellent') {
+        if (rating !== 5) return false;
+      } else if (satisfactionFilter === 'Good') {
+        if (rating !== 4) return false;
+      } else if (satisfactionFilter === 'Average') {
+        if (rating !== 3) return false;
+      } else if (satisfactionFilter === 'Poor') {
+        if (rating !== 2) return false;
+      } else if (satisfactionFilter === 'Very Poor') {
+        if (rating !== 1) return false;
+      } else if (issue.customer_satisfaction !== satisfactionFilter) {
+        return false;
+      }
+    }
+
+    // Issue resolved confirmed
+    if (resolvedFilter) {
+      if (resolvedFilter === 'none') {
+        if (issue.issue_resolved_confirmed && issue.issue_resolved_confirmed.trim() !== '') return false;
+      } else if (issue.issue_resolved_confirmed !== resolvedFilter) {
+        return false;
+      }
+    }
+
+    // Client repetitions
+    const clientName = (issue.client_name || '').trim();
+    const totalClientTickets = clientHistoryMap.get(clientName)?.length || 1;
+    if (repetitionFilter === 'single' && totalClientTickets > 1) return false;
+    if (repetitionFilter === 'repeat' && totalClientTickets < 2) return false;
+    if (repetitionFilter === 'high_repeat' && totalClientTickets < 3) return false;
+
+    return true;
+  };
+
+  // Filter issues based on all criteria
+  const filteredIssues = useMemo(() => {
+    const hasCustomRange = Boolean(fromDate || toDate);
+    return issues.filter(issue => {
+      if (!matchesCoreFilters(issue)) return false;
+
+      // Date logic: prioritize feedback_date if available for CSAT, fallback to issue_date/created_at
+      const dateKey = extractLocalDateKey(issue.feedback_date || issue.issue_date || issue.created_at);
+
+      // Date range filter (takes precedence over selectedMonth when set)
+      if (hasCustomRange) {
+        if (!dateKey) return false;
+        if (fromDate && dateKey < fromDate) return false;
+        if (toDate && dateKey > toDate) return false;
+      } else if (!allMonths && selectedMonth) {
+        // Month filter
+        if (!dateKey || !dateKey.startsWith(selectedMonth)) {
           return false;
         }
       }
-
-      // Issue resolved confirmed
-      if (resolvedFilter) {
-        if (resolvedFilter === 'none') {
-          if (issue.issue_resolved_confirmed && issue.issue_resolved_confirmed.trim() !== '') return false;
-        } else if (issue.issue_resolved_confirmed !== resolvedFilter) {
-          return false;
-        }
-      }
-
-      // Client repetitions
-      const clientName = (issue.client_name || '').trim();
-      const totalClientTickets = clientHistoryMap.get(clientName)?.length || 1;
-      if (repetitionFilter === 'single' && totalClientTickets > 1) return false;
-      if (repetitionFilter === 'repeat' && totalClientTickets < 2) return false;
-      if (repetitionFilter === 'high_repeat' && totalClientTickets < 3) return false;
 
       return true;
     });
@@ -426,11 +465,12 @@ export const CSATReport: React.FC = () => {
     }>();
 
     issues.forEach(issue => {
-      const dateStr = issue.feedback_date || issue.issue_date || issue.created_at;
-      if (!dateStr) return;
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return;
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (!matchesCoreFilters(issue)) return;
+      const dateKey = extractLocalDateKey(issue.feedback_date || issue.issue_date || issue.created_at);
+      if (!dateKey) return;
+      if (fromDate && dateKey < fromDate) return;
+      if (toDate && dateKey > toDate) return;
+      const key = dateKey.slice(0, 7);
 
       if (!monthsMap.has(key)) {
         monthsMap.set(key, {
@@ -489,7 +529,18 @@ export const CSATReport: React.FC = () => {
         resolvedRate
       };
     });
-  }, [issues]);
+  }, [
+    issues,
+    search,
+    fromDate,
+    toDate,
+    statusFilter,
+    assignedFilter,
+    satisfactionFilter,
+    resolvedFilter,
+    repetitionFilter,
+    clientHistoryMap
+  ]);
 
   // 5 Ratings Breakdown & Details
   const ratingDetails = useMemo(() => {
@@ -582,19 +633,71 @@ export const CSATReport: React.FC = () => {
     };
   }, [filteredIssues]);
 
-  // Filtered issues for rating table
+  // Filtered issues for rating table (always derived from filteredIssues + selectedRatingCard)
   const ratingTableIssues = useMemo(() => {
+    const compareByDateDesc = (a: Issue, b: Issue) => {
+      const dateA = extractLocalDateKey(a.feedback_date || a.issue_date || a.created_at) || '';
+      const dateB = extractLocalDateKey(b.feedback_date || b.issue_date || b.created_at) || '';
+      return dateB.localeCompare(dateA);
+    };
+
     if (selectedRatingCard === 'all') {
-      return [...filteredIssues].sort((a, b) => (b.feedback_rating || 0) - (a.feedback_rating || 0));
+      return [...filteredIssues].sort((a, b) => {
+        const ratingDiff = (getIssueRating(b) || 0) - (getIssueRating(a) || 0);
+        return ratingDiff !== 0 ? ratingDiff : compareByDateDesc(a, b);
+      });
     }
     if (selectedRatingCard === 'none') {
-      return ratingDetails.unratedIssues;
+      return [...ratingDetails.unratedIssues].sort(compareByDateDesc);
     }
-    return ratingDetails.issuesByRating[selectedRatingCard] || [];
+    return [...(ratingDetails.issuesByRating[selectedRatingCard] || [])].sort(compareByDateDesc);
   }, [filteredIssues, selectedRatingCard, ratingDetails]);
 
   const totalPages = Math.ceil(ratingTableIssues.length / itemsPerPage) || 1;
-  const paginatedRatingIssues = ratingTableIssues.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedRatingIssues = ratingTableIssues.slice((safeCurrentPage - 1) * itemsPerPage, safeCurrentPage * itemsPerPage);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [currentPage, totalPages]);
+
+  // Keep Rating Tickets Log quick-selection synced with top CSAT dropdown filter
+  const handleSatisfactionFilterChange = (value: string) => {
+    setSatisfactionFilter(value);
+    if (value === 'Excellent') setSelectedRatingCard(5);
+    else if (value === 'Good') setSelectedRatingCard(4);
+    else if (value === 'Average') setSelectedRatingCard(3);
+    else if (value === 'Poor') setSelectedRatingCard(2);
+    else if (value === 'Very Poor') setSelectedRatingCard(1);
+    else if (value === 'none') setSelectedRatingCard('none');
+    else setSelectedRatingCard('all');
+    setCurrentPage(1);
+  };
+
+  // Active filter labels for Rating Tickets Log header
+  const activeFilterTags = useMemo(() => {
+    const tags: string[] = [];
+    if (fromDate || toDate) {
+      tags.push(`Range: ${fromDate || '...'} to ${toDate || '...'}`);
+    } else if (!allMonths && selectedMonth) {
+      tags.push(`Month: ${selectedMonth}`);
+    }
+    if (satisfactionFilter) {
+      tags.push(`CSAT: ${satisfactionFilter === 'none' ? 'Pending / No Feedback' : satisfactionFilter}`);
+    }
+    if (assignedFilter) {
+      tags.push(`Handler: ${assignedFilter}`);
+    }
+    if (selectedRatingCard !== 'all') {
+      const ratingLabel = selectedRatingCard === 'none' ? 'Pending' : `${selectedRatingCard} ★`;
+      if (!satisfactionFilter || ['Satisfied', 'Neutral', 'Dissatisfied'].includes(satisfactionFilter)) {
+        tags.push(`Rating: ${ratingLabel}`);
+      }
+    }
+    return tags;
+  }, [fromDate, toDate, allMonths, selectedMonth, satisfactionFilter, assignedFilter, selectedRatingCard]);
 
   // Distribution Data for Pie Charts
   const statusPieData = useMemo(() => {
@@ -636,6 +739,7 @@ export const CSATReport: React.FC = () => {
     setSatisfactionFilter('');
     setResolvedFilter('');
     setRepetitionFilter('all');
+    setSelectedRatingCard('all');
     setCurrentPage(1);
   };
 
@@ -699,7 +803,7 @@ export const CSATReport: React.FC = () => {
       'Resolution Date',
       'Issue Details'
     ];
-    const ratingRows = filteredIssues.map(i => [
+    const ratingRows = ratingTableIssues.map(i => [
       i.client_name || '',
       i.feedback_rating || '',
       i.customer_satisfaction || '',
@@ -773,6 +877,8 @@ export const CSATReport: React.FC = () => {
               onChange={(e) => {
                 setSelectedMonth(e.target.value);
                 setAllMonths(false);
+                setFromDate('');
+                setToDate('');
                 setCurrentPage(1);
               }}
               className={"v2-control " + (`px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 ${
@@ -781,7 +887,13 @@ export const CSATReport: React.FC = () => {
             />
             <button
               onClick={() => {
-                setAllMonths(!allMonths);
+                const nextAllMonths = !allMonths;
+                setAllMonths(nextAllMonths);
+                if (!nextAllMonths) {
+                  if (!selectedMonth) setSelectedMonth(getCurrentYearMonth());
+                  setFromDate('');
+                  setToDate('');
+                }
                 setCurrentPage(1);
               }}
               className={"v2-button " + (`px-2 py-1.5 text-xs font-semibold rounded-lg border transition ${
@@ -800,14 +912,24 @@ export const CSATReport: React.FC = () => {
             <input
               type="date"
               value={fromDate}
-              onChange={(e) => { setFromDate(e.target.value); setCurrentPage(1); }}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFromDate(val);
+                if (val) setAllMonths(true);
+                setCurrentPage(1);
+              }}
               className="v2-control px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <span className="text-slate-400 text-xs">to</span>
             <input
               type="date"
               value={toDate}
-              onChange={(e) => { setToDate(e.target.value); setCurrentPage(1); }}
+              onChange={(e) => {
+                const val = e.target.value;
+                setToDate(val);
+                if (val) setAllMonths(true);
+                setCurrentPage(1);
+              }}
               className="v2-control px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
@@ -817,7 +939,7 @@ export const CSATReport: React.FC = () => {
             <span className="text-[10px] font-bold text-slate-400 uppercase">CSAT:</span>
             <select
               value={satisfactionFilter}
-              onChange={(e) => { setSatisfactionFilter(e.target.value); setCurrentPage(1); }}
+              onChange={(e) => handleSatisfactionFilterChange(e.target.value)}
               className="v2-control px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="">All CSAT Ratings</option>
@@ -842,14 +964,14 @@ export const CSATReport: React.FC = () => {
               className="v2-control px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="">All Handlers</option>
-              {assignedOptions.map(p => (
-                <option key={p.id} value={p.name}>{p.name}</option>
+              {handlerOptions.map(name => (
+                <option key={name} value={name}>{name}</option>
               ))}
             </select>
           </div>
 
           {/* Clear Filters */}
-          {(!allMonths || fromDate || toDate || assignedFilter || satisfactionFilter) && (
+          {(!allMonths || fromDate || toDate || assignedFilter || satisfactionFilter || selectedRatingCard !== 'all') && (
             <button
               onClick={clearFilters}
               className="v2-button px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1"
@@ -1115,7 +1237,8 @@ export const CSATReport: React.FC = () => {
                 Rating Tickets Log
               </h3>
               <p className="text-xs text-slate-500">
-                Showing {paginatedRatingIssues.length} of {ratingTableIssues.length} tickets {selectedRatingCard !== 'all' ? `(Filtered: Rating ${selectedRatingCard})` : ''}
+                Showing {paginatedRatingIssues.length} of {ratingTableIssues.length} tickets
+                {activeFilterTags.length > 0 ? ` • ${activeFilterTags.join(' • ')}` : ''}
               </p>
             </div>
 
@@ -1321,8 +1444,8 @@ export const CSATReport: React.FC = () => {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={11} className="py-8 text-center text-slate-400 text-xs">
-                      No tickets found for selected rating filter.
+                    <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
+                      No tickets found matching the active filters.
                     </td>
                   </tr>
                 )}
@@ -1334,19 +1457,19 @@ export const CSATReport: React.FC = () => {
           {totalPages > 1 && (
             <div className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <span className="text-xs text-slate-500">
-                Page {currentPage} of {totalPages} ({ratingTableIssues.length} total)
+                Page {safeCurrentPage} of {totalPages} ({ratingTableIssues.length} total)
               </span>
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
+                  disabled={safeCurrentPage === 1}
                   className="v2-button px-3 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 dark:hover:bg-slate-800 transition"
                 >
                   Previous
                 </button>
                 <button
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
+                  disabled={safeCurrentPage === totalPages}
                   className="v2-button px-3 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 dark:hover:bg-slate-800 transition"
                 >
                   Next

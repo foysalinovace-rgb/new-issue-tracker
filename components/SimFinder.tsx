@@ -585,7 +585,7 @@ export default function SimFinder() {
                   Bulk Device Query ID *
                 </label>
                 {searchTokens.length > 0 && (
-                  <span className="text-[10px] px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-dark-400 rounded-full font-bold">
+                  <span className="text-[10px] px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-full font-bold">
                     {searchTokens.length} ID{searchTokens.length > 1 ? 's' : ''} parsed
                   </span>
                 )}
@@ -723,7 +723,7 @@ export default function SimFinder() {
                 <h2 className="v2-heading text-sm font-bold text-slate-900 dark:text-white">
                   {searchResults.length > 0 
                     ? `Matching Results (${searchResults.length})` 
-                    : 'Device SIM Outputs'
+                    : 'Matching Results'
                   }
                 </h2>
               </div>
@@ -738,7 +738,7 @@ export default function SimFinder() {
                 {searchResults.length > 0 && (
                   <button
                     onClick={handleExportCSV}
-                    className="v2-button flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/40 dark:bg-indigo-990/10 text-indigo-600 dark:text-indigo-400 text-xs font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/20 transition-colors"
+                    className="v2-button flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/40 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 text-xs font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/20 transition-colors"
                     title="Export Results to Excel (.xlsx)"
                   >
                     <Download size={13} />
