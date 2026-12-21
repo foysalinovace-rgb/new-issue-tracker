@@ -303,8 +303,9 @@ export const CSATReport: React.FC = () => {
     return issues.filter(issue => {
       if (!matchesCoreFilters(issue)) return false;
 
-      // Date logic: prioritize feedback_date if available for CSAT, fallback to issue_date/created_at
-      const dateKey = extractLocalDateKey(issue.feedback_date || issue.issue_date || issue.created_at);
+      // Date logic: always filter by issue entry date (issue_date, fallback to created_at)
+      // so feedback collected on a later date still counts under the original issue date.
+      const dateKey = extractLocalDateKey(issue.issue_date || issue.created_at);
 
       // Date range filter (takes precedence over selectedMonth when set)
       if (hasCustomRange) {
@@ -466,7 +467,7 @@ export const CSATReport: React.FC = () => {
 
     issues.forEach(issue => {
       if (!matchesCoreFilters(issue)) return;
-      const dateKey = extractLocalDateKey(issue.feedback_date || issue.issue_date || issue.created_at);
+      const dateKey = extractLocalDateKey(issue.issue_date || issue.created_at);
       if (!dateKey) return;
       if (fromDate && dateKey < fromDate) return;
       if (toDate && dateKey > toDate) return;
@@ -636,8 +637,8 @@ export const CSATReport: React.FC = () => {
   // Filtered issues for rating table (always derived from filteredIssues + selectedRatingCard)
   const ratingTableIssues = useMemo(() => {
     const compareByDateDesc = (a: Issue, b: Issue) => {
-      const dateA = extractLocalDateKey(a.feedback_date || a.issue_date || a.created_at) || '';
-      const dateB = extractLocalDateKey(b.feedback_date || b.issue_date || b.created_at) || '';
+      const dateA = extractLocalDateKey(a.issue_date || a.created_at) || '';
+      const dateB = extractLocalDateKey(b.issue_date || b.created_at) || '';
       return dateB.localeCompare(dateA);
     };
 
@@ -1297,6 +1298,7 @@ export const CSATReport: React.FC = () => {
                   <th className="py-3 px-3">Assigned Handler</th>
                   <th className="py-3 px-3 text-center">Solution Status</th>
                   <th className="py-3 px-3 text-center">Resolved Confirmed</th>
+                  <th className="py-3 px-3">Issue Date</th>
                   <th className="py-3 px-3">Feedback Date</th>
                   <th className="py-3 px-3 text-right sticky-action-header">View</th>
                 </tr>
@@ -1424,6 +1426,11 @@ export const CSATReport: React.FC = () => {
                           )}
                         </td>
 
+                        {/* Issue Date */}
+                        <td className="py-3 px-3 text-slate-600 dark:text-slate-300 text-[11px] font-medium whitespace-nowrap">
+                          {extractLocalDateKey(issue.issue_date || issue.created_at) || '-'}
+                        </td>
+
                         {/* Feedback Date */}
                         <td className="py-3 px-3 text-slate-500 text-[11px] whitespace-nowrap">
                           {issue.feedback_date || '-'}
@@ -1444,7 +1451,7 @@ export const CSATReport: React.FC = () => {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
+                    <td colSpan={11} className="py-8 text-center text-slate-400 text-xs">
                       No tickets found matching the active filters.
                     </td>
                   </tr>
